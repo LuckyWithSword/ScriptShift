@@ -1,0 +1,6 @@
+{
+  "name": "ScriptShift",
+  "description": "Convert any script into TXT, MD, PDF, DOCX, HTML, RTF, JSON, CSV, and SRT right in your browser.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
