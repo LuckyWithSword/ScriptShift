@@ -1,4 +1,6 @@
 import {
+  Check,
+  Copy,
   Download,
   Loader2,
   MoreHorizontal,
@@ -25,6 +27,7 @@ import { ToastContainer } from './components/ToastContainer';
 import type { DownloadOption, ScriptSettings } from './types/script';
 import { DEFAULT_SETTINGS, FORMAT_OPTIONS } from './types/script';
 import { downloadScript } from './utils/binaryExporters';
+import { copyTextToClipboard } from './utils/clipboard';
 import { shouldSkipOpening } from './utils/mascotGestures';
 import { computeScriptStats, importScriptFile } from './utils/scriptParser';
 
@@ -81,6 +84,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [justDownloaded, setJustDownloaded] = useState(false);
+  const [justCopied, setJustCopied] = useState(false);
   const [isSleepy, setIsSleepy] = useState(false);
   const [toast, setToast] = useState<{
     message: string;
@@ -94,6 +98,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const doneTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const idleTimerRef = useRef<number | null>(null);
 
   const deferredText = useDeferredValue(text);
@@ -209,16 +214,20 @@ export default function App() {
     resetIdleTimer();
     setIsDownloading(true);
     try {
-      await downloadScript(format, text, settings);
-      showToast('Downloaded');
-      setJustDownloaded(true);
-      if (doneTimerRef.current) window.clearTimeout(doneTimerRef.current);
-      doneTimerRef.current = window.setTimeout(() => {
-        setJustDownloaded(false);
-      }, 3600);
+      const result = await downloadScript(format, text, settings);
+      if (result.outcome === 'saved') {
+        showToast('Saved');
+      } else {
+        showToast('Downloaded ✓');
+        setJustDownloaded(true);
+        if (doneTimerRef.current) window.clearTimeout(doneTimerRef.current);
+        doneTimerRef.current = window.setTimeout(() => {
+          setJustDownloaded(false);
+        }, 3600);
+      }
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Download failed.',
+        err instanceof Error ? err.message : 'Could not save the file.',
         'error'
       );
     } finally {
@@ -226,9 +235,29 @@ export default function App() {
     }
   };
 
+  const handleCopy = async () => {
+    if (!text.trim()) return;
+    resetIdleTimer();
+    try {
+      await copyTextToClipboard(text);
+      setJustCopied(true);
+      showToast('Copied ✓');
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setJustCopied(false);
+      }, 1800);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not copy to clipboard.',
+        'error'
+      );
+    }
+  };
+
   const handleClear = () => {
     setText('');
     setJustDownloaded(false);
+    setJustCopied(false);
     resetIdleTimer();
   };
 
@@ -446,7 +475,25 @@ export default function App() {
             </span>
           </div>
 
-          <div aria-hidden="true" />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={!hasText}
+              onClick={() => void handleCopy()}
+              aria-label="Copy script to clipboard"
+              className="inline-flex h-12 items-center gap-1.5 rounded-full px-3 text-[13.5px] font-medium text-white/85 hover:text-white active:scale-95 disabled:opacity-35 disabled:pointer-events-none transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFF176]"
+            >
+              {justCopied ? (
+                <Check
+                  className="h-3.5 w-3.5 text-[#FFF176] stroke-[2.8]"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{justCopied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
         </div>
       </motion.footer>
 

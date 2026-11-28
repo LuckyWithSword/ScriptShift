@@ -15,6 +15,11 @@ import {
   generateTxt,
   needsComplexShaping,
 } from './converters';
+import {
+  arrayBufferToBase64,
+  type DownloadResult,
+  exportBlobFile,
+} from './nativeExporter';
 import { normalizeLines, sanitizeFileName } from './scriptParser';
 
 const yieldToMain = (): Promise<void> =>
@@ -24,16 +29,6 @@ const yieldToMain = (): Promise<void> =>
 
 let cachedNotoFonts: Promise<{ regular: string; bold: string } | null> | null =
   null;
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
 
 /**
  * Loads bundled Noto Sans TTF fonts from /fonts/ so jsPDF genuinely embeds
@@ -444,7 +439,7 @@ export async function downloadScript(
   option: DownloadOption,
   text: string,
   settings: ScriptSettings
-): Promise<string> {
+): Promise<DownloadResult> {
   const stem = sanitizeFileName(settings.fileName, settings.title);
 
   if (option === 'all') {
@@ -456,12 +451,10 @@ export async function downloadScript(
     }
     const zipBlob = await zip.generateAsync({ type: 'blob' });
     const zipName = `${stem}.zip`;
-    saveAs(zipBlob, zipName);
-    return zipName;
+    return exportBlobFile(zipBlob, zipName, saveAs);
   }
 
   const fileName = `${stem}.${option}`;
   const blob = await generateFormatBlob(option, text, settings);
-  saveAs(blob, fileName);
-  return fileName;
+  return exportBlobFile(blob, fileName, saveAs);
 }
