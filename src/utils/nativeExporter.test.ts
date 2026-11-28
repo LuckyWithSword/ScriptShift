@@ -3,11 +3,10 @@ import test from 'node:test';
 import {
   blobToBase64,
   exportBlobFile,
-  isShareCanceledError,
+  getContentTypeForFileName,
   type NativeExportAdapter,
-  resolveUniqueFileName,
-  saveAndShareNativeFile,
-  splitFileName,
+  type NativeSaveOptions,
+  saveNativeDownload,
 } from './nativeExporter';
 
 test('blobToBase64 encodes UTF-8 Unicode (Hindi, Bengali, emojis) without data URI prefix', async () => {
@@ -20,198 +19,115 @@ test('blobToBase64 encodes UTF-8 Unicode (Hindi, Bengali, emojis) without data U
   assert.equal(decoded, sample);
 });
 
-test('splitFileName and resolveUniqueFileName append numbered or timestamp suffix without overwriting', async () => {
-  assert.deepEqual(splitFileName('my-script.pdf'), {
-    stem: 'my-script',
-    ext: '.pdf',
-  });
-  assert.deepEqual(splitFileName('archive.v1.zip'), {
-    stem: 'archive.v1',
-    ext: '.zip',
-  });
-
-  const existing = new Set(['my-script.pdf', 'my-script-2.pdf']);
-  const unique = await resolveUniqueFileName('my-script.pdf', async (name) =>
-    existing.has(name)
+test('getContentTypeForFileName resolves exact MIME types for all 7 export formats', () => {
+  assert.equal(getContentTypeForFileName('script.txt'), 'text/plain');
+  assert.equal(getContentTypeForFileName('script.md'), 'text/markdown');
+  assert.equal(getContentTypeForFileName('script.pdf'), 'application/pdf');
+  assert.equal(
+    getContentTypeForFileName('script.docx'),
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   );
-  assert.equal(unique, 'my-script-3.pdf');
-
-  // Overflow cap falls back to timestamp suffix
-  const timestamped = await resolveUniqueFileName(
-    'script.txt',
-    async () => true,
-    () => 1730000000000
-  );
-  assert.equal(timestamped, 'script-1730000000000.txt');
+  assert.equal(getContentTypeForFileName('script.html'), 'text/html');
+  assert.equal(getContentTypeForFileName('script.srt'), 'application/x-subrip');
+  assert.equal(getContentTypeForFileName('script.zip'), 'application/zip');
 });
 
-test('isShareCanceledError detects cancellation messages cleanly', () => {
-  assert.equal(isShareCanceledError(new Error('Share canceled')), true);
-  assert.equal(isShareCanceledError(new Error('User dismissed share sheet')), true);
-  assert.equal(isShareCanceledError(new Error('Permission denied')), false);
-});
-
-test('saveAndShareNativeFile writes unique filename to Documents and opens share sheet', async () => {
-  const calls: string[] = [];
+test('saveNativeDownload saves directly to Android Download/ScriptShift via FileSharer.save', async () => {
+  let received: NativeSaveOptions | null = null;
   const adapter: NativeExportAdapter = {
     isNativePlatform: () => true,
-    fileExists: async (path) => path === 'reel.pdf',
-    writeBase64File: async (path, data, dir) => {
-      calls.push(`write:${dir}:${path}:${data.length > 0}`);
-      return { uri: `file:///storage/Documents/${path}` };
-    },
-    shareFile: async ({ title, uri }) => {
-      calls.push(`share:${title}:${uri}`);
+    saveFile: async (options) => {
+      received = options;
+      return { uri: 'content://media/external/downloads/42' };
     },
   };
 
-  const blob = new Blob(['PDF-BYTES'], { type: 'application/pdf' });
-  const result = await saveAndShareNativeFile(blob, 'reel.pdf', adapter);
-
-  assert.deepEqual(result, {
-    fileName: 'reel-2.pdf',
-    outcome: 'downloaded',
-    location: 'documents',
-  });
-  assert.deepEqual(calls, [
-    'write:documents:reel-2.pdf:true',
-    'share:reel-2.pdf:file:///storage/Documents/reel-2.pdf',
-  ]);
-});
-
-test('saveAndShareNativeFile returns neutral saved outcome when share sheet is closed', async () => {
-  const adapter: NativeExportAdapter = {
-    isNativePlatform: () => true,
-    fileExists: async () => false,
-    writeBase64File: async (path) => ({ uri: `file:///docs/${path}` }),
-    shareFile: async () => {
-      throw new Error('Share canceled');
-    },
-  };
-
-  const result = await saveAndShareNativeFile(
-    new Blob(['hello']),
-    'notes.txt',
+  const blob = new Blob(['%PDF-1.4 test'], { type: 'application/pdf' });
+  const result = await saveNativeDownload(
+    blob,
+    'my-reel.pdf',
+    'application/pdf',
     adapter
   );
+
   assert.deepEqual(result, {
-    fileName: 'notes.txt',
-    outcome: 'saved',
-    location: 'documents',
+    fileName: 'my-reel.pdf',
+    location: 'downloads',
+    uri: 'content://media/external/downloads/42',
   });
-});
-
-test('saveAndShareNativeFile falls back to Cache when Documents write fails', async () => {
-  const calls: string[] = [];
-  const adapter: NativeExportAdapter = {
-    isNativePlatform: () => true,
-    fileExists: async () => false,
-    writeBase64File: async (path, _data, dir) => {
-      calls.push(`write:${dir}:${path}`);
-      if (dir === 'documents') {
-        throw new Error('EACCES permission denied');
-      }
-      return { uri: `file:///cache/${path}` };
-    },
-    shareFile: async ({ uri }) => {
-      calls.push(`share:${uri}`);
-    },
-  };
-
-  const result = await saveAndShareNativeFile(
-    new Blob(['zipdata']),
-    'all.zip',
-    adapter
+  assert.ok(received);
+  assert.equal((received as NativeSaveOptions).filename, 'my-reel.pdf');
+  assert.equal((received as NativeSaveOptions).contentType, 'application/pdf');
+  assert.equal(
+    Buffer.from((received as NativeSaveOptions).base64Data, 'base64').toString(
+      'utf8'
+    ),
+    '%PDF-1.4 test'
   );
-  assert.deepEqual(result, {
-    fileName: 'all.zip',
-    outcome: 'downloaded',
-    location: 'cache',
+  assert.deepEqual((received as NativeSaveOptions).android, {
+    saveDirectory: 'downloads',
+    relativePath: 'Download/ScriptShift',
   });
-  assert.deepEqual(calls, [
-    'write:documents:all.zip',
-    'write:cache:all.zip',
-    'share:file:///cache/all.zip',
-  ]);
 });
 
-test('saveAndShareNativeFile stages Cache copy if Android FileProvider rejects Documents URI', async () => {
-  const calls: string[] = [];
+test('saveNativeDownload throws clear error when native save fails', async () => {
   const adapter: NativeExportAdapter = {
     isNativePlatform: () => true,
-    fileExists: async () => false,
-    writeBase64File: async (path, _data, dir) => {
-      calls.push(`write:${dir}:${path}`);
-      return { uri: `file:///${dir}/${path}` };
+    saveFile: async () => {
+      throw new Error('ERR_FILE_SAVE_FAILED');
     },
-    shareFile: async ({ uri }) => {
-      calls.push(`share:${uri}`);
-      if (uri.includes('/documents/')) {
-        throw new Error('Failed to find configured root that contains /documents');
-      }
-    },
-  };
-
-  const result = await saveAndShareNativeFile(
-    new Blob(['docxdata']),
-    'story.docx',
-    adapter
-  );
-  assert.deepEqual(result, {
-    fileName: 'story.docx',
-    outcome: 'downloaded',
-    location: 'documents',
-  });
-  assert.deepEqual(calls, [
-    'write:documents:story.docx',
-    'share:file:///documents/story.docx',
-    'write:cache:story.docx',
-    'share:file:///cache/story.docx',
-  ]);
-});
-
-test('saveAndShareNativeFile throws clear error when both Documents and Cache writes fail', async () => {
-  const adapter: NativeExportAdapter = {
-    isNativePlatform: () => true,
-    fileExists: async () => false,
-    writeBase64File: async () => {
-      throw new Error('Disk full');
-    },
-    shareFile: async () => {},
   };
 
   await assert.rejects(
-    () => saveAndShareNativeFile(new Blob(['hi']), 'fail.md', adapter),
-    /Could not save the file/
+    () => saveNativeDownload(new Blob(['hello']), 'notes.txt', undefined, adapter),
+    /Could not save to Downloads: ERR_FILE_SAVE_FAILED/
   );
 });
 
-test('exportBlobFile uses browser saveAs when not running on a native platform', async () => {
-  let savedName = '';
-  const adapter: NativeExportAdapter = {
+test('exportBlobFile uses browser saveAs on web and FileSharer.save on native', async () => {
+  let webSavedName = '';
+  const webAdapter: NativeExportAdapter = {
     isNativePlatform: () => false,
-    fileExists: async () => false,
-    writeBase64File: async () => {
-      throw new Error('Should not call native write on web');
-    },
-    shareFile: async () => {
-      throw new Error('Should not call native share on web');
+    saveFile: async () => {
+      throw new Error('Should not call native saveFile on web');
     },
   };
 
-  const result = await exportBlobFile(
+  const webResult = await exportBlobFile(
     new Blob(['web content']),
-    'web-script.srt',
+    'web-script.zip',
     (_blob, name) => {
-      savedName = name;
+      webSavedName = name;
     },
-    adapter
+    'application/zip',
+    webAdapter
   );
 
-  assert.equal(savedName, 'web-script.srt');
-  assert.deepEqual(result, {
-    fileName: 'web-script.srt',
-    outcome: 'downloaded',
+  assert.equal(webSavedName, 'web-script.zip');
+  assert.deepEqual(webResult, {
+    fileName: 'web-script.zip',
     location: 'web',
   });
+
+  let nativeSavedName = '';
+  const nativeAdapter: NativeExportAdapter = {
+    isNativePlatform: () => true,
+    saveFile: async (opts) => {
+      nativeSavedName = opts.filename;
+      return { uri: 'content://downloads/1' };
+    },
+  };
+
+  const nativeResult = await exportBlobFile(
+    new Blob(['native content']),
+    'android-script.docx',
+    () => {
+      throw new Error('Should not call web saveAs on native');
+    },
+    undefined,
+    nativeAdapter
+  );
+
+  assert.equal(nativeSavedName, 'android-script.docx');
+  assert.equal(nativeResult.location, 'downloads');
 });

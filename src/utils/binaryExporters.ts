@@ -451,7 +451,7 @@ export async function downloadScript(
     }
     const zipBlob = await zip.generateAsync({ type: 'blob' });
     const zipName = `${stem}.zip`;
-    return exportBlobFile(zipBlob, zipName, saveAs);
+    return exportBlobFile(zipBlob, zipName, saveAs, 'application/zip');
   }
 
   const fileName = `${stem}.${option}`;

@@ -215,19 +215,19 @@ export default function App() {
     setIsDownloading(true);
     try {
       const result = await downloadScript(format, text, settings);
-      if (result.outcome === 'saved') {
-        showToast('Saved');
-      } else {
-        showToast('Downloaded ✓');
-        setJustDownloaded(true);
-        if (doneTimerRef.current) window.clearTimeout(doneTimerRef.current);
-        doneTimerRef.current = window.setTimeout(() => {
-          setJustDownloaded(false);
-        }, 3600);
-      }
+      showToast(
+        result.location === 'downloads'
+          ? 'Saved to Downloads ✓'
+          : 'Downloaded ✓'
+      );
+      setJustDownloaded(true);
+      if (doneTimerRef.current) window.clearTimeout(doneTimerRef.current);
+      doneTimerRef.current = window.setTimeout(() => {
+        setJustDownloaded(false);
+      }, 3600);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Could not save the file.',
+        err instanceof Error ? err.message : 'Could not save to Downloads.',
         'error'
       );
     } finally {
