@@ -40,6 +40,14 @@ jobs:
             npx cap add android
           fi
 
+      - name: Generate app icons
+        run: |
+          mkdir -p assets
+          cp icon.png assets/icon-only.png
+          cp icon.png assets/icon-foreground.png
+          cp icon.png assets/icon-background.png
+          npx --yes @capacitor/assets generate --android
+
       - name: Sync web build into Android project
         run: npx cap sync android
 
